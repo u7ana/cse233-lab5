@@ -1,5 +1,5 @@
 #include <stdio.h>
 
 void hello() {
-    printf("youhana mobdea!\n");
+    printf("hello from youhana mobdea!\n");
 }
