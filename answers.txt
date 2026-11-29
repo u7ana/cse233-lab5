@@ -1,0 +1,243 @@
+CSE233 - Operating Systems - Lab 5: Process Management
+Answers
+======================================================================
+
+PART 1: THE CODE EXAMPLES
+----------------------------------------------------------------------
+
+Exercise 1 - process_creation.c  (fork)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Code:
+    #include <stdio.h>
+    #include <unistd.h>
+    int main() {
+        pid_t pid = fork();
+        if (pid == 0) {
+            printf("This is the child process. PID: %d\n", getpid());
+        } else if (pid > 0) {
+            printf("This is the parent process. PID: %d\n", getpid());
+        } else {
+            printf("Fork failed!\n");
+        }
+        return 0;
+    }
+
+What it does:
+- fork() creates a new process (the child) that is a copy of the calling
+  process (the parent). After the call, BOTH processes continue from the
+  line right after fork(), so the code below it runs twice.
+- fork() returns a different value in each process:
+    * 0          -> you are in the CHILD
+    * > 0        -> you are in the PARENT (the value is the child's PID)
+    * -1 (< 0)   -> fork failed, no child was created
+- The if / else-if / else uses that return value so each process prints its
+  own message. getpid() returns the PID of the process that calls it, so the
+  two lines show two different PIDs.
+- <unistd.h> declares fork(), getpid() and the type pid_t.
+- The order of the two lines is decided by the scheduler, so it can differ
+  between runs.
+
+Compile and run:
+    gcc process_creation.c -o process_creation
+    ./process_creation
+Sample output:
+    This is the parent process. PID: 278
+    This is the child process. PID: 279
+
+Link to the lecture: the parent creates a child (parent/child hierarchy);
+both are separate processes with their own PCB and PID.
+
+
+Exercise 2 - Starting a process in the background
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Commands:
+    sleep 300 &
+    jobs
+What it does:
+- "sleep 300" does nothing for 300 seconds. The "&" at the end tells the shell
+  to run it in the BACKGROUND, so the shell gives the prompt back immediately
+  instead of waiting for the command to finish.
+- "jobs" lists the background jobs of the current shell.
+Sample output:
+    [1]+  Running                 sleep 300 &
+
+
+Exercise 3 - Stopping a process
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Commands:
+    ps aux | grep sleep      # find the PID
+    kill <PID>
+    ps aux | grep sleep      # verify it is gone
+What it does:
+- "ps aux" lists all processes; "grep sleep" filters the line(s) for sleep and
+  the PID is in the second column.
+- "kill <PID>" sends the SIGTERM signal (terminate) to that process, so the
+  process ends and the OS removes it.
+- The second "ps aux | grep sleep" no longer shows the sleep process (only the
+  grep command itself may appear).
+Sample output before kill:
+    root   296  0.0  0.0  2736  1744 ?  S  20:05  0:00 sleep 300
+After kill: no sleep process is listed.
+
+
+Exercise 4 - Pausing and resuming a process
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Commands:
+    kill -STOP <PID>        # pause
+    kill -CONT <PID>        # resume
+What it does:
+- SIGSTOP suspends the process. It cannot be caught or ignored. ps shows its
+  state as "T" (stopped).
+- SIGCONT resumes it. ps shows the state "S" (sleeping, because sleep is
+  waiting) or "R" again.
+Lecture link: STOP takes the process out of the ready/running cycle, and CONT
+puts it back into the ready state so the scheduler can dispatch it again.
+Sample output:
+    after kill -STOP:   358 T    sleep 300
+    after kill -CONT:   358 S    sleep 300
+(Run all of Exercises 2-4 automatically with:  make shell-demo)
+
+
+Exercise 5 - file1.c and file2.c  (role of the linker)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+file1.c:
+    #include <stdio.h>
+    void hello() {
+        printf("Hello from file1!\n");
+    }
+file2.c:
+    void hello();
+    int main() {
+        hello();
+        return 0;
+    }
+
+What it does:
+- file1.c DEFINES the function hello(), which prints a message.
+- file2.c only DECLARES hello() ("it exists somewhere else") and CALLS it from
+  main(). file2.c has no idea what is inside hello().
+- Each .c file is compiled on its own into an object file (file1.o, file2.o).
+  In file2.o the call to hello is left as an unresolved (undefined) symbol.
+  The linker joins the two object files, finds the definition of hello in
+  file1.o, and fills in the address in the call, producing one executable.
+
+Compile and link:
+    gcc file1.c file2.c -o output_program
+    ./output_program
+Output:
+    Hello from file1!
+
+Seeing the linker at work (make linker-steps):
+    nm file2.o  ->   U hello      (U = undefined, still to be resolved)
+                     T main
+    nm file1.o  ->   T hello      (T = defined in the code section)
+                     U puts       (printf became puts, resolved from libc)
+
+Task: modify one of the files, recompile and observe the impact of linking.
+- I changed the string in file1.c to "Hello from the MODIFIED file1!",
+  rebuilt with the same gcc command, and the output became:
+      Hello from the MODIFIED file1!
+  file2.c did not change at all, but the new behaviour appears because
+  linking happens again with the new file1 code. (With separate object files,
+  only file1.o would need recompiling, then relinking.)
+- I also tried linking file2.c WITHOUT file1.c:
+      gcc file2.c -o broken_program
+      undefined reference to `hello'
+      collect2: error: ld returned 1 exit status
+  Compiling file2.c is fine, but the LINKER cannot find hello, so no
+  executable is produced. This shows that "undefined reference" errors are
+  linker errors, not compiler errors.
+(Run all of this with:  make linker-steps linker-error linker-modify)
+
+
+Exercise 6 - simple_program.c  (role of the loader)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Code:
+    #include <stdio.h>
+    int main() {
+        printf("This is a simple program.\n");
+        return 0;
+    }
+
+What it does:
+- Prints one line and exits. It is deliberately tiny: the interesting part is
+  what happens when it is loaded and which libraries it needs.
+- printf is not written in our program. It lives in the C library (libc), so
+  the executable depends on a shared library.
+
+Compile, run and inspect:
+    gcc simple_program.c -o simple_program
+    ./simple_program
+    ldd simple_program
+Output of ldd (addresses change on every run):
+    linux-vdso.so.1 (0x00007f08c42ce000)
+    libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f08c4000000)
+    /lib64/ld-linux-x86-64.so.2 (0x00007f08c42d0000)
+
+Task: shared libraries dynamically loaded when the program runs:
+1. linux-vdso.so.1
+   A small "virtual" library the kernel maps into every process. It speeds up
+   some system calls (e.g. getting the time). It is not a file on disk.
+2. libc.so.6
+   The standard C library. It provides printf (here puts), and the startup
+   and exit code. This is the only library our code actually asks for
+   (readelf -d simple_program shows NEEDED: libc.so.6).
+3. /lib64/ld-linux-x86-64.so.2
+   The dynamic linker/loader itself. The kernel starts it first, and it loads
+   the other libraries and then jumps to the program.
+
+
+======================================================================
+PART 2: WHAT IS THE JOB OF THE LINKER?
+----------------------------------------------------------------------
+The pipeline from the lab:
+    Source code -> Translator (compiler) -> Object code -> LINKER ->
+    Executable file -> LOADER -> Memory
+
+The linker takes one or more object files (.o) and libraries and combines
+them into a single executable (or a shared library). Its jobs:
+
+1. Combine object files: it merges the code and data sections of all .o files
+   into one program.
+2. Symbol resolution: it matches every use of a symbol (e.g. the call to
+   hello() in file2.o) with exactly one definition (hello in file1.o). If a
+   definition is missing, it reports "undefined reference"; if there are two,
+   it reports "multiple definition".
+3. Relocation: each object file assumes it starts at address 0. The linker
+   assigns the final addresses to the sections and patches the addresses
+   inside the machine code so calls and variable references point to the right
+   place.
+4. Link libraries:
+   - Static linking copies the needed library code into the executable.
+   - Dynamic linking only records which shared libraries are needed (such as
+     libc.so.6), and they are connected at load/run time.
+5. Produce the executable file with an entry point (where execution starts)
+   and the information the loader needs.
+
+In this lab: "gcc file1.c file2.c -o output_program" compiles both files and
+then runs the linker, which resolves hello and links with libc for printf.
+On Linux the linker program is ld (gcc calls it for you).
+
+
+======================================================================
+PART 3: WHAT IS THE JOB OF THE LOADER?
+----------------------------------------------------------------------
+The loader is the part of the operating system that takes the executable file
+from disk and gets it ready to run in memory. When you type ./program:
+
+1. It reads the executable's headers to see how the program is laid out.
+2. It creates the process address space and copies/maps the code (text) and
+   initialised data sections from the file into memory, and reserves memory
+   for the bss, the heap and the stack.
+3. It loads the shared libraries the program needs (found with ldd), maps
+   them into memory and resolves the dynamic symbols (e.g. printf in libc).
+   On Linux this is done by the dynamic loader ld-linux.so.
+4. It sets up the stack with the arguments (argc/argv) and environment
+   variables, and sets the registers.
+5. It jumps to the program's entry point, so the CPU starts executing and the
+   process becomes ready/running (it moves from "new" to "ready" in the
+   process state diagram).
+
+Linker vs loader in one line: the linker works at BUILD time to combine
+pieces into one executable; the loader works at RUN time to place that
+executable in memory and start it.
